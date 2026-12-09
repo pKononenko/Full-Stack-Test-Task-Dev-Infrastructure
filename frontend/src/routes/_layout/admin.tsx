@@ -1,74 +1,79 @@
-import { useSuspenseQuery } from "@tanstack/react-query"
-import { createFileRoute, redirect } from "@tanstack/react-router"
-import { Suspense } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { createFileRoute, Navigate, redirect } from "@tanstack/react-router"
 
 import { type UserPublic, UsersService } from "@/client"
 import AddUser from "@/components/Admin/AddUser"
-import { columns, type UserTableData } from "@/components/Admin/columns"
+import {
+  adminColumns,
+  columns,
+  type UserTableData,
+} from "@/components/Admin/columns"
 import { DataTable } from "@/components/Common/DataTable"
 import PendingUsers from "@/components/Pending/PendingUsers"
 import useAuth from "@/hooks/useAuth"
-
-function getUsersQueryOptions() {
-  return {
-    queryFn: async () =>
-      (await UsersService.readUsers({ query: { skip: 0, limit: 100 } })).data,
-    queryKey: ["users"],
-  }
-}
+import { canReadUsersAndMetrics } from "@/lib/roles"
 
 export const Route = createFileRoute("/_layout/admin")({
-  component: Admin,
-  beforeLoad: async () => {
-    const { data: user } = await UsersService.readUserMe()
-    if (!user.is_superuser) {
-      throw redirect({
-        to: "/",
-      })
+  component: UsersPage,
+  beforeLoad: ({ context: { currentUser } }) => {
+    if (!canReadUsersAndMetrics(currentUser.role)) {
+      throw redirect({ to: "/", replace: true })
     }
   },
   head: () => ({
     meta: [
       {
-        title: "Admin - FastAPI Template",
+        title: "Users - FastAPI Template",
       },
     ],
   }),
 })
 
-function UsersTableContent() {
-  const { user: currentUser } = useAuth()
-  const { data: users } = useSuspenseQuery(getUsersQueryOptions())
+function UsersTable({ currentUser }: { currentUser: UserPublic }) {
+  const { data: users, isError } = useQuery({
+    queryFn: async ({ signal }) =>
+      (await UsersService.readUsers({ query: { skip: 0, limit: 100 }, signal }))
+        .data,
+    queryKey: ["users"],
+  })
 
-  const tableData: UserTableData[] = users.data.map((user: UserPublic) => ({
+  if (isError) return <p role="alert">Unable to load users.</p>
+  if (!users) return <PendingUsers />
+
+  const tableData: UserTableData[] = users.data.map((user) => ({
     ...user,
-    isCurrentUser: currentUser?.id === user.id,
+    isCurrentUser: currentUser.id === user.id,
   }))
 
-  return <DataTable columns={columns} data={tableData} />
-}
-
-function UsersTable() {
   return (
-    <Suspense fallback={<PendingUsers />}>
-      <UsersTableContent />
-    </Suspense>
+    <DataTable
+      columns={currentUser.role === "admin" ? adminColumns : columns}
+      data={tableData}
+    />
   )
 }
 
-function Admin() {
+function UsersPage() {
+  const { user } = useAuth()
+  if (!user) return null
+  if (!canReadUsersAndMetrics(user.role)) return <Navigate to="/" replace />
+
+  const canManage = user.role === "admin"
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Users</h1>
           <p className="text-muted-foreground">
-            Manage user accounts and permissions
+            {canManage
+              ? "Manage user accounts and permissions"
+              : "View user accounts"}
           </p>
         </div>
-        <AddUser />
+        {canManage && <AddUser />}
       </div>
-      <UsersTable />
+      <UsersTable currentUser={user} />
     </div>
   )
 }

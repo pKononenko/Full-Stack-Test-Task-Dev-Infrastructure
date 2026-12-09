@@ -1,4 +1,4 @@
-import { Briefcase, Home, Users } from "lucide-react"
+import { Briefcase, ChartBar, Home, Users } from "lucide-react"
 
 import { SidebarAppearance } from "@/components/Common/Appearance"
 import { Logo } from "@/components/Common/Logo"
@@ -9,6 +9,7 @@ import {
   SidebarHeader,
 } from "@/components/ui/sidebar"
 import useAuth from "@/hooks/useAuth"
+import { canReadUsersAndMetrics } from "@/lib/roles"
 import { type Item, Main } from "./Main"
 import { User } from "./User"
 
@@ -20,8 +21,17 @@ const baseItems: Item[] = [
 export function AppSidebar() {
   const { user: currentUser } = useAuth()
 
-  const items = currentUser?.is_superuser
-    ? [...baseItems, { icon: Users, title: "Admin", path: "/admin" }]
+  const role = currentUser?.role
+  const items = canReadUsersAndMetrics(role)
+    ? [
+        ...baseItems,
+        {
+          icon: Users,
+          title: role === "admin" ? "Admin" : "Users",
+          path: "/admin",
+        },
+        { icon: ChartBar, title: "Metrics", path: "/metrics" },
+      ]
     : baseItems
 
   return (

@@ -1,25 +1,36 @@
 import uuid
 from datetime import UTC, datetime
+from enum import StrEnum
 
 from pydantic import EmailStr
+from sqlalchemy import Column, Enum
 from sqlmodel import Field, Relationship, SQLModel
+from sqlmodel.main import SQLModelConfig
 
 
 def get_datetime_utc() -> datetime:
     return datetime.now(UTC)
 
 
+class UserRole(StrEnum):
+    ADMIN = "admin"
+    MANAGER = "manager"
+    MEMBER = "member"
+
+
 # Shared properties
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=255)
     is_active: bool = True
-    is_superuser: bool = False
     full_name: str | None = Field(default=None, max_length=255)
 
 
 # Properties to receive via API on creation
 class UserCreate(UserBase):
+    model_config = SQLModelConfig(extra="forbid")
+
     password: str = Field(min_length=8, max_length=128)
+    role: UserRole = UserRole.MEMBER
 
 
 class UserRegister(SQLModel):
@@ -30,9 +41,11 @@ class UserRegister(SQLModel):
 
 # Properties to receive via API on update, all are optional
 class UserUpdate(SQLModel):
+    model_config = SQLModelConfig(extra="forbid")
+
     email: EmailStr | None = Field(default=None, max_length=255)
-    is_active: bool | None = None
-    is_superuser: bool | None = None
+    is_active: bool = True
+    role: UserRole = UserRole.MEMBER
     full_name: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
@@ -51,6 +64,20 @@ class UpdatePassword(SQLModel):
 class User(UserBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     hashed_password: str
+    role: UserRole = Field(
+        default=UserRole.MEMBER,
+        sa_column=Column(
+            Enum(
+                UserRole,
+                values_callable=lambda roles: [role.value for role in roles],
+                native_enum=False,
+                create_constraint=True,
+                name="ck_user_role",
+            ),
+            nullable=False,
+            server_default=UserRole.MEMBER.value,
+        ),
+    )
     created_at: datetime | None = Field(default_factory=get_datetime_utc)
     items: list[Item] = Relationship(back_populates="owner", cascade_delete=True)
 
@@ -58,12 +85,18 @@ class User(UserBase, table=True):
 # Properties to return via API, id is always required
 class UserPublic(UserBase):
     id: uuid.UUID
+    role: UserRole
     created_at: datetime | None = None
 
 
 class UsersPublic(SQLModel):
     data: list[UserPublic]
     count: int
+
+
+class MetricsPublic(SQLModel):
+    total_users: int
+    active_users: int
 
 
 # Shared properties
@@ -118,7 +151,7 @@ class Token(SQLModel):
 
 # Contents of JWT token
 class TokenPayload(SQLModel):
-    sub: str | None = None
+    sub: uuid.UUID
 
 
 class NewPassword(SQLModel):

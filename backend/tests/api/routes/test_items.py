@@ -3,8 +3,12 @@ import uuid
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app import crud
 from app.core.config import settings
+from app.models import ItemCreate, UserCreate, UserRole
 from tests.utils.item import create_random_item
+from tests.utils.user import user_authentication_headers
+from tests.utils.utils import random_email, random_lower_string
 
 
 def test_create_item(
@@ -77,6 +81,26 @@ def test_read_items(
     assert response.status_code == 200
     content = response.json()
     assert len(content["data"]) >= 2
+
+
+def test_manager_lists_only_owned_items(client: TestClient, db: Session) -> None:
+    email = random_email()
+    password = random_lower_string()
+    manager = crud.create_user(
+        session=db,
+        user_create=UserCreate(email=email, password=password, role=UserRole.MANAGER),
+    )
+    owned = crud.create_item(
+        session=db, item_in=ItemCreate(title="Manager's item"), owner_id=manager.id
+    )
+    create_random_item(db)
+    headers = user_authentication_headers(client=client, email=email, password=password)
+
+    response = client.get(f"{settings.API_V1_STR}/items/", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert [item["id"] for item in response.json()["data"]] == [str(owned.id)]
 
 
 def test_update_item(
