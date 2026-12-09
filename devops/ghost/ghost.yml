@@ -1,0 +1,115 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Ghost assessment instance with SSH via Systems Manager only
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+  WebCidr:
+    Type: String
+    Description: IPv4 CIDR allowed to visit Ghost
+  Ami:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  Address:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Ghost HTTP access for the reviewer CIDR
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref WebCidr
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref HostRole]
+  Host:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT20M
+    Properties:
+      ImageId: !Ref Ami
+      InstanceType: t3.small
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref HostProfile
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref WebSecurityGroup]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 20
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -Eeuo pipefail
+          trap 'echo "Ghost bootstrap failed at line $LINENO" >&2' ERR
+          trap 'result=$?; /opt/aws/bin/cfn-signal -e "$result" --stack "${AWS::StackName}" --resource Host --region "${AWS::Region}" || echo "Could not signal CloudFormation" >&2' EXIT
+          systemctl enable --now amazon-ssm-agent sshd
+          dnf install -y docker
+          systemctl enable --now docker
+
+          umask 077
+          install -d -m 0700 /opt/ghost
+          cd /opt/ghost
+          db_password=$(openssl rand -hex 32)
+          printf 'MYSQL_ROOT_PASSWORD=%s\nMYSQL_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$db_password" > mysql.env
+          printf 'database__connection__password=%s\n' "$db_password" > ghost.env
+          unset db_password
+
+          docker network create ghost
+          docker volume create ghost-db
+          docker volume create ghost-content
+          docker run -d --name mysql --network ghost --restart unless-stopped \
+            --env-file mysql.env -e MYSQL_DATABASE=ghost -e MYSQL_USER=ghost \
+            -v ghost-db:/var/lib/mysql mysql:8.0
+          timeout 300 bash -c 'until docker exec mysql sh -c '\''MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -ughost ghost -e "SELECT 1" >/dev/null 2>&1'\''; do sleep 5; done'
+          docker run -d --name ghost --network ghost --restart unless-stopped \
+            --env-file ghost.env -e NODE_ENV=production -e url=http://${Address} \
+            -e database__client=mysql -e database__connection__host=mysql \
+            -e database__connection__user=ghost -e database__connection__database=ghost \
+            -p 80:2368 -v ghost-content:/var/lib/ghost/content ghost:6-alpine
+          timeout 300 bash -c 'until [ "$(curl -s --max-time 5 -H "Host: ${Address}" -o /dev/null -w "%{http_code}" http://127.0.0.1/)" = 200 ]; do sleep 5; done'
+  PublicAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt Address.AllocationId
+      InstanceId: !Ref Host
+Outputs:
+  GhostUrl:
+    Value: !Sub http://${Address}/
+  InstanceId:
+    Value: !Ref Host
+  SecurityGroupId:
+    Value: !Ref WebSecurityGroup
