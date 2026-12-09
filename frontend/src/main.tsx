@@ -5,12 +5,18 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query"
 import { createRouter, RouterProvider } from "@tanstack/react-router"
-import { AxiosError } from "axios"
+import { isAxiosError } from "axios"
 import { StrictMode } from "react"
 import ReactDOM from "react-dom/client"
+import { toast } from "sonner"
 import { client } from "./client/client.gen"
 import { ThemeProvider } from "./components/theme-provider"
 import { Toaster } from "./components/ui/sonner"
+import {
+  clearSession,
+  currentUserQueryOptions,
+  isLoggedIn,
+} from "./hooks/useAuth"
 import "./index.css"
 import { routeTree } from "./routeTree.gen"
 
@@ -20,15 +26,31 @@ client.setConfig({
 })
 
 const handleApiError = (error: Error) => {
-  if (
-    error instanceof AxiosError &&
-    [401, 403].includes(error.response?.status ?? 0)
-  ) {
-    localStorage.removeItem("access_token")
-    window.location.href = "/login"
+  if (!isLoggedIn() || !isAxiosError(error)) return
+
+  if (error.response?.status === 401) {
+    clearSession(queryClient)
+    if (error.response.data?.detail === "Inactive user") {
+      toast.error("Your account is inactive.")
+    }
+    void router.navigate({ to: "/login", replace: true })
+  }
+
+  if (error.response?.status === 403) {
+    void queryClient.invalidateQueries({
+      queryKey: currentUserQueryOptions.queryKey,
+    })
   }
 }
 const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (failureCount, error) => {
+        const status = isAxiosError(error) ? error.response?.status : undefined
+        return status !== 401 && status !== 403 && failureCount < 3
+      },
+    },
+  },
   queryCache: new QueryCache({
     onError: handleApiError,
   }),
@@ -37,7 +59,7 @@ const queryClient = new QueryClient({
   }),
 })
 
-const router = createRouter({ routeTree })
+const router = createRouter({ routeTree, context: { queryClient } })
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router

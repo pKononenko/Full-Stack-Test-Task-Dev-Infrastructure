@@ -42,6 +42,12 @@ Mailpit: <http://localhost:8025>
 
 The frontend development server uses the backend at `http://localhost:8000`, as configured in `frontend/.env`.
 
+### Try the access levels
+
+On a clean database, prestart creates the account configured by `FIRST_SUPERUSER` and `FIRST_SUPERUSER_PASSWORD` as an Admin. Sign in with that account, open Admin, and create an active Manager and Member using the Role field. Sign in as each in a separate browser profile to try their access. Managers can view Users and Metrics and Members can manage their own profile in Settings.
+
+When upgrading an existing deployment, stop the old backend before running prestart and release the updated frontend with the new backend. Reload any open admin tabs after deployment. User-management requests now use `role`, and requests with the old `is_superuser` field return HTTP 422. The migration assigns Admin to legacy superusers and Member to all other accounts. Rolling back maps Admins to legacy superusers and Managers to regular users.
+
 ### Frontend Served by FastAPI
 
 Build the frontend from the `frontend` directory:

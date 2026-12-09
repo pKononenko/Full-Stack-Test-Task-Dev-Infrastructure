@@ -1,20 +1,22 @@
-import { useSuspenseQuery } from "@tanstack/react-query"
+import { queryOptions, useSuspenseQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import { Search } from "lucide-react"
 import { Suspense } from "react"
 
-import { ItemsService } from "@/client"
+import { ItemsService, type UserRole } from "@/client"
 import { DataTable } from "@/components/Common/DataTable"
 import AddItem from "@/components/Items/AddItem"
 import { columns } from "@/components/Items/columns"
 import PendingItems from "@/components/Pending/PendingItems"
+import useAuth from "@/hooks/useAuth"
 
-function getItemsQueryOptions() {
-  return {
-    queryFn: async () =>
-      (await ItemsService.readItems({ query: { skip: 0, limit: 100 } })).data,
-    queryKey: ["items"],
-  }
+function getItemsQueryOptions(role: UserRole) {
+  return queryOptions({
+    queryFn: async ({ signal }) =>
+      (await ItemsService.readItems({ query: { skip: 0, limit: 100 }, signal }))
+        .data,
+    queryKey: ["items", role],
+  })
 }
 
 export const Route = createFileRoute("/_layout/items")({
@@ -28,8 +30,8 @@ export const Route = createFileRoute("/_layout/items")({
   }),
 })
 
-function ItemsTableContent() {
-  const { data: items } = useSuspenseQuery(getItemsQueryOptions())
+function ItemsTableContent({ role }: { role: UserRole }) {
+  const { data: items } = useSuspenseQuery(getItemsQueryOptions(role))
 
   if (items.data.length === 0) {
     return (
@@ -46,15 +48,10 @@ function ItemsTableContent() {
   return <DataTable columns={columns} data={items.data} />
 }
 
-function ItemsTable() {
-  return (
-    <Suspense fallback={<PendingItems />}>
-      <ItemsTableContent />
-    </Suspense>
-  )
-}
-
 function Items() {
+  const { user } = useAuth()
+  if (!user) return null
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
@@ -64,7 +61,9 @@ function Items() {
         </div>
         <AddItem />
       </div>
-      <ItemsTable />
+      <Suspense key={user.role} fallback={<PendingItems />}>
+        <ItemsTableContent role={user.role} />
+      </Suspense>
     </div>
   )
 }

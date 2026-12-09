@@ -1,4 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router"
+import { isAxiosError } from "axios"
+import { useEffect } from "react"
 
 import { Footer } from "@/components/Common/Footer"
 import AppSidebar from "@/components/Sidebar/AppSidebar"
@@ -7,20 +10,45 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { isLoggedIn } from "@/hooks/useAuth"
+import useAuth, { currentUserQueryOptions, isLoggedIn } from "@/hooks/useAuth"
+import { canReadUsersAndMetrics } from "@/lib/roles"
 
 export const Route = createFileRoute("/_layout")({
   component: Layout,
-  beforeLoad: async () => {
+  beforeLoad: async ({ context: { queryClient } }) => {
     if (!isLoggedIn()) {
       throw redirect({
         to: "/login",
       })
     }
+
+    try {
+      const currentUser = await queryClient.fetchQuery(currentUserQueryOptions)
+      return { currentUser }
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 401) {
+        throw redirect({ to: "/login", replace: true })
+      }
+      throw error
+    }
   },
 })
 
 function Layout() {
+  const queryClient = useQueryClient()
+  const { user } = useAuth()
+  const role = user?.role
+
+  useEffect(() => {
+    if (!canReadUsersAndMetrics(role)) {
+      queryClient.removeQueries({ queryKey: ["users"] })
+      queryClient.removeQueries({ queryKey: ["metrics"] })
+    }
+    if (role !== "admin") {
+      queryClient.removeQueries({ queryKey: ["items", "admin"] })
+    }
+  }, [queryClient, role])
+
   return (
     <SidebarProvider>
       <AppSidebar />
