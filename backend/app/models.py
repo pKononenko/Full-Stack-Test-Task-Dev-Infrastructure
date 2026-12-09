@@ -2,9 +2,10 @@ import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from pydantic import ConfigDict, EmailStr
+from pydantic import EmailStr
 from sqlalchemy import Column, Enum
 from sqlmodel import Field, Relationship, SQLModel
+from sqlmodel.main import SQLModelConfig
 
 
 def get_datetime_utc() -> datetime:
@@ -26,7 +27,7 @@ class UserBase(SQLModel):
 
 # Properties to receive via API on creation
 class UserCreate(UserBase):
-    model_config = ConfigDict(extra="forbid")  # type: ignore[assignment]
+    model_config = SQLModelConfig(extra="forbid")
 
     password: str = Field(min_length=8, max_length=128)
     role: UserRole = UserRole.MEMBER
@@ -40,7 +41,7 @@ class UserRegister(SQLModel):
 
 # Properties to receive via API on update, all are optional
 class UserUpdate(SQLModel):
-    model_config = ConfigDict(extra="forbid")  # type: ignore[assignment]
+    model_config = SQLModelConfig(extra="forbid")
 
     email: EmailStr | None = Field(default=None, max_length=255)
     is_active: bool = True
